@@ -155,6 +155,19 @@ class ClinicHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path, params = parsed.path.rstrip("/") or "/", parse_qs(parsed.query)
         try:
+            if path == "/health":
+                try:
+                    db.one("SELECT COUNT(*) AS n FROM patients")
+                except Exception:
+                    traceback.print_exc()
+                    self.send_error(503, "Serviço indisponível")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b"ok")
+                return
             if path in ("/static/app.css", "/static/app.js", "/static/favicon.svg"):
                 asset = ROOT / "static" / Path(path).name
                 data = asset.read_bytes()
