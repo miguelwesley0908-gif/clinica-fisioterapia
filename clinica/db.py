@@ -133,10 +133,11 @@ def _query(sql: str, args: tuple, fetch, *, commit: bool = False):
     state = _REQUEST_STATE.get()
     if state is not None:
         state["metrics"]["queries"] += 1
-    started = perf_counter()
+    query_started = None
     conn = None
     try:
         with _connection() as conn:
+            query_started = perf_counter()
             statement = _pg_sql(sql) if POSTGRES_ENABLED else sql
             cursor = conn.execute(statement, args)
             result = fetch(cursor)
@@ -151,8 +152,8 @@ def _query(sql: str, args: tuple, fetch, *, commit: bool = False):
                 pass
         raise
     finally:
-        if state is not None:
-            state["metrics"]["query_ms"] += (perf_counter() - started) * 1000
+        if state is not None and query_started is not None:
+            state["metrics"]["query_ms"] += (perf_counter() - query_started) * 1000
 
 
 def one(sql: str, args: tuple = ()) -> sqlite3.Row | None:
