@@ -1,21 +1,37 @@
-# Separação entre código e produção
+# Código público e ambiente de produção
 
-Este repositório contém o **código-fonte do MVP Python**. Publicá-lo no GitHub não publica a aplicação nem os dados da clínica.
+O GitHub contém o código Python, arquivos estáticos, configuração de rotas da Vercel e a migração SQL. O banco, as sessões, os registros clínicos, senhas e variáveis de ambiente ficam fora do repositório.
 
-| No repositório público | Somente no ambiente de execução |
+| GitHub público | Vercel e Supabase |
 | --- | --- |
-| `app.py`, `clinica/`, `static/`, scripts de desenvolvimento e documentação | `data/clinica.sqlite3`, sessões, backups e registros clínicos |
-| `auth-config.example.json` com valores ilustrativos | URL e chave publicável do projeto usado pelo ambiente, em variáveis de ambiente ou `data/auth-config.json` |
-| Instruções de configuração | Senha de app do Gmail e demais segredos, configurados diretamente no Supabase ou em um gerenciador de segredos |
+| `app.py`, `api/`, `clinica/`, `static/`, `vercel.json`, `requirements.txt` | `CLINICA_DATABASE_URL`, `CLINICA_PUBLIC_URL`, `CLINICA_ALLOWED_EMAILS` |
+| `supabase/migrations/` e exemplos sem credenciais | URL e chave publicável do Supabase em variáveis da Vercel; senha SMTP apenas no Supabase |
+| Instruções de implantação | Pacientes, agenda, sessões, backups e logs operacionais |
 
-O diretório `data/` e arquivos de configuração local são ignorados pelo Git. Um clone novo começa sem pacientes, serviços, profissionais e agendamentos. Os protótipos antigos em Blazor e as imagens não usadas pelo Python permanecem no workspace local e não compõem a aplicação a implantar.
+`data/`, `.vercel/` e arquivos `.env` são ignorados pelo Git. O SQLite serve somente ao desenvolvimento local. Na Vercel, a aplicação recusa a inicialização do armazenamento quando `CLINICA_DATABASE_URL` está ausente.
 
-## Requisitos antes de colocar no ar
+## Configuração da Vercel
 
-1. **Controlar quem entra.** Hoje o cadastro está aberto e qualquer usuário que confirme o e-mail recebe acesso aos mesmos registros locais. É necessário aprovar ou convidar membros da equipe e aplicar autorização por usuário e clínica antes de incluir dados reais.
-2. **Definir hospedagem e banco persistente.** O servidor escuta apenas `127.0.0.1`; o SQLite é local. Escolha uma infraestrutura com HTTPS, armazenamento persistente, backups testados, controle de acesso ao banco e procedimento de restauração. Não publique o arquivo SQLite no GitHub nem o copie para uma pasta pública do servidor.
-3. **Configurar o ambiente de produção.** Defina `CLINICA_PUBLIC_URL` com a origem HTTPS definitiva, `CLINICA_SUPABASE_URL` e `CLINICA_SUPABASE_PUBLISHABLE_KEY` no ambiente. Atualize o Site URL e os Redirect URLs do Supabase para `/confirmar-email` e `/nova-senha` nessa origem. O cookie precisa ser usado apenas sobre HTTPS.
-4. **Validar os e-mails reais.** Confirme a entrega de cadastro e recuperação, o retorno ao aplicativo e os redirecionamentos finais. A configuração SMTP salva no painel, por si só, não prova a entrega.
-5. **Adicionar controles para dados de saúde.** Antes de operar com pacientes reais, implemente trilha de auditoria, política de retenção e exclusão, proteção dos backups, revisão de permissões e medidas de privacidade adequadas à LGPD.
+Importe o repositório GitHub existente e defina as variáveis abaixo nos ambientes de produção e prévia necessários:
 
-O Supabase atual é usado somente para autenticação. A Data API pode ficar desligada enquanto os registros clínicos permanecerem no SQLite. Se os dados forem migrados para Postgres, revise a arquitetura de acesso, grants e políticas RLS antes de expor qualquer tabela.
+| Nome | Valor |
+| --- | --- |
+| `CLINICA_PUBLIC_URL` | Origem HTTPS definitiva, sem barra final |
+| `CLINICA_SUPABASE_URL` | URL HTTPS do projeto Supabase novo |
+| `CLINICA_SUPABASE_PUBLISHABLE_KEY` | Chave publicável do mesmo projeto |
+| `CLINICA_ALLOWED_EMAILS` | E-mails da equipe autorizada, separados por vírgula; obrigatório na Vercel |
+| `CLINICA_DATABASE_URL` | URI do Transaction pooler Supabase usando o papel `clinic_app`; armazenar como segredo |
+
+O usuário do pooler para o papel dedicado tem o formato `clinic_app.<project-ref>`. Copie o host exato da janela **Connect → Direct → Transaction pooler** do projeto novo. Use TLS (`sslmode=require`) e codifique caracteres especiais da senha na URI. Não use a senha administrativa `postgres` para a aplicação.
+
+## Banco e acesso
+
+A migração `supabase/migrations/20261203_clinic_private_schema.sql` cria o esquema privado `clinic`, suas nove tabelas, índices, RLS e o papel `clinic_app` sem login. Depois da migração, configure uma senha forte para esse papel no painel do Supabase e permita login. Conceda à Vercel somente a URI desse papel. O esquema `clinic` não deve ser adicionado aos esquemas expostos pela Data API.
+
+Na Vercel, o cadastro e o login só dão acesso aos e-mails listados em `CLINICA_ALLOWED_EMAILS`. Um cadastro público de outro e-mail não é encaminhado ao Supabase pela aplicação. Para cada novo membro da equipe, atualize conscientemente essa lista e as permissões da clínica.
+
+## E-mails e validação
+
+Depois de obter o domínio HTTPS definitivo, configure no Supabase **Authentication → URL Configuration** o Site URL e as URLs de retorno `/confirmar-email` e `/nova-senha`. Valide cadastro, confirmação com entrada automática, recuperação de senha e login com a nova senha. A configuração SMTP salva no painel, por si só, não comprova a entrega.
+
+Antes de inserir dados reais de pacientes, defina backups e restauração testada, auditoria de acesso e alterações, retenção e exclusão de dados, e as medidas de privacidade necessárias à LGPD.

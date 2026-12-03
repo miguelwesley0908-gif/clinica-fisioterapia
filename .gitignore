@@ -28,6 +28,7 @@ Thumbs.db
 __pycache__/
 *.py[cod]
 /data/
+/.vercel/
 
 # Protótipos anteriores mantidos apenas no workspace local
 /src/

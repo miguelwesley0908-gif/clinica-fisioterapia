@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import uuid
 from contextlib import closing
@@ -10,9 +11,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.environ.get("CLINICA_DB", ROOT / "data" / "clinica.sqlite3"))
+DATABASE_URL = os.environ.get("CLINICA_DATABASE_URL", "")
 
 
-def connect() -> sqlite3.Connection:
+def _pg_sql(sql: str) -> str:
+    sql = re.sub(r"\b([a-z_][\w.]*)\s*=\s*\?\s+COLLATE NOCASE", r"lower(\1)=lower(?)", sql, flags=re.I)
+    sql = re.sub(r"\b([a-z_][\w.]*)\s+COLLATE NOCASE", r"lower(\1)", sql, flags=re.I)
+    sql = re.sub(r"\bdate\(([a-z_][\w.]*)\)", r"left(\1, 10)", sql, flags=re.I)
+    sql = re.sub(r"\bLIKE\b", "ILIKE", sql, flags=re.I)
+    return sql.replace("?", "%s")
+
+
+def connect():
+    if DATABASE_URL:
+        from psycopg import connect as pg_connect
+        from psycopg.rows import dict_row
+        conn = pg_connect(DATABASE_URL, row_factory=dict_row, connect_timeout=8, prepare_threshold=None)
+        conn.execute("SET LOCAL search_path TO clinic")
+        return conn
+    if os.environ.get("VERCEL"):
+        raise RuntimeError("Configure CLINICA_DATABASE_URL para usar um banco persistente.")
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -22,17 +40,17 @@ def connect() -> sqlite3.Connection:
 
 def one(sql: str, args: tuple = ()) -> sqlite3.Row | None:
     with closing(connect()) as conn:
-        return conn.execute(sql, args).fetchone()
+        return conn.execute(_pg_sql(sql) if DATABASE_URL else sql, args).fetchone()
 
 
 def many(sql: str, args: tuple = ()) -> list[sqlite3.Row]:
     with closing(connect()) as conn:
-        return list(conn.execute(sql, args).fetchall())
+        return list(conn.execute(_pg_sql(sql) if DATABASE_URL else sql, args).fetchall())
 
 
 def execute(sql: str, args: tuple = ()) -> int:
     with closing(connect()) as conn:
-        cur = conn.execute(sql, args)
+        cur = conn.execute(_pg_sql(sql) if DATABASE_URL else sql, args)
         conn.commit()
         return cur.rowcount
 
@@ -42,6 +60,10 @@ def new_id() -> str:
 
 
 def init_db() -> None:
+    if DATABASE_URL:
+        return  # O esquema Postgres é criado por migração versionada.
+    if os.environ.get("VERCEL"):
+        raise RuntimeError("Configure CLINICA_DATABASE_URL antes de publicar.")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with closing(connect()) as conn:
         conn.executescript(

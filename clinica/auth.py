@@ -18,6 +18,13 @@ class AuthError(Exception):
     pass
 
 
+def allowed(email: str) -> bool:
+    configured_emails = {item.strip().lower() for item in os.environ.get("CLINICA_ALLOWED_EMAILS", "").split(",") if item.strip()}
+    if not configured_emails:
+        return not os.environ.get("VERCEL")  # Produção exige uma lista explícita.
+    return email.strip().lower() in configured_emails
+
+
 def configured() -> bool:
     base, key = settings()
     return bool(base and key)
@@ -75,6 +82,8 @@ def save_session(data: dict) -> str:
     user = data.get("user") or api("GET", "user", token=data["access_token"])
     if not user.get("id") or not user.get("email"):
         raise AuthError("Não foi possível validar a conta confirmada.")
+    if not allowed(user["email"]):
+        raise AuthError("Esta conta não tem acesso à clínica.")
     session_id = secrets.token_urlsafe(32)
     db.execute(
         "INSERT INTO auth_sessions(id,user_id,email,access_token,refresh_token,expires_at) VALUES(?,?,?,?,?,?)",
@@ -94,6 +103,9 @@ def session(cookie_header: str) -> dict | None:
     if not row:
         return None
     result = dict(row)
+    if not allowed(result["email"]):
+        db.execute("DELETE FROM auth_sessions WHERE id=?", (session_id,))
+        return None
     if result["expires_at"] <= time.time() + 30:
         try:
             refreshed = api("POST", "token?grant_type=refresh_token", {"refresh_token": result["refresh_token"]})

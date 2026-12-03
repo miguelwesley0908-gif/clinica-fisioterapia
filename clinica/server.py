@@ -238,6 +238,8 @@ class ClinicHandler(BaseHTTPRequestHandler):
             password = clean(f, "password")
             if not email or len(password) < 8 or password != clean(f, "confirm_password"):
                 raise ValidationError("Informe um e-mail válido e duas senhas iguais com pelo menos 8 caracteres.")
+            if not auth.allowed(email):
+                raise auth.AuthError("Esta conta não tem acesso à clínica.")
             response = auth.api("POST", "signup", {"email": email, "password": password}, redirect=self._origin() + "/confirmar-email")
             if response.get("access_token"):
                 raise auth.AuthError("Ative a confirmação de e-mail no novo projeto Supabase para concluir o cadastro.")
@@ -264,6 +266,9 @@ class ClinicHandler(BaseHTTPRequestHandler):
             email = parse_email(clean(f, "email")).lower()
             if not email:
                 raise ValidationError("Informe seu e-mail.")
+            if not auth.allowed(email):
+                self._redirect("/login", ok="Se houver uma conta para este e-mail, você receberá um link para criar uma nova senha.")
+                return
             auth.api("POST", "recover", {"email": email}, redirect=self._origin() + "/nova-senha")
             self._redirect("/login", ok="Se houver uma conta para este e-mail, você receberá um link para criar uma nova senha.")
             return

@@ -1,6 +1,6 @@
 # Clínica Fisioterapia — MVP em Python
 
-Aplicação local para agenda, pacientes, atendimentos e equipe. Os registros ficam em SQLite; o login, a confirmação de e-mail e a recuperação de senha usam Supabase Auth. O código é público, mas os dados e as credenciais de cada ambiente ficam fora do repositório.
+Aplicação para agenda, pacientes, atendimentos e equipe. No desenvolvimento local, os registros ficam em SQLite; na Vercel, ficam em Postgres no esquema privado `clinic`. O login, a confirmação de e-mail e a recuperação de senha usam Supabase Auth. O código é público, mas os dados e as credenciais de cada ambiente ficam fora do repositório.
 
 ## Iniciar no Windows
 
@@ -40,12 +40,14 @@ O banco começa vazio e não insere registros fictícios automaticamente. Cadast
 - `app.py`: ponto de entrada.
 - `clinica/server.py`: rotas, validação e regras dos formulários.
 - `clinica/views.py`: telas HTML responsivas.
-- `clinica/db.py`: esquema SQLite.
-- `clinica/auth.py`: comunicação com Supabase Auth e sessões locais.
+- `clinica/db.py`: acesso ao SQLite local ou Postgres de produção.
+- `clinica/auth.py`: comunicação com Supabase Auth e sessões no banco configurado.
+- `api/index.py` e `vercel.json`: entrada e rotas da Vercel.
+- `supabase/migrations/`: esquema privado, RLS e permissões do banco de produção.
 - `static/app.css`: interface e comportamento responsivo.
 - `auth-config.example.json`: formato da configuração local, sem valores reais.
 - `docs/PRODUCAO.md`: separação entre código, dados e requisitos de implantação.
 
-O servidor escuta somente em `127.0.0.1`. Este MVP ainda não está pronto para armazenar dados reais de pacientes nem para exposição pública: o cadastro é aberto e todos os usuários autenticados compartilham a mesma base local. Consulte [docs/PRODUCAO.md](docs/PRODUCAO.md) antes de planejar a implantação.
+O servidor local escuta somente em `127.0.0.1`. Na Vercel, `CLINICA_ALLOWED_EMAILS` limita quem pode acessar a clínica. Antes de incluir dados reais de pacientes, conclua as medidas de auditoria, backup e privacidade em [docs/PRODUCAO.md](docs/PRODUCAO.md).
 
 
