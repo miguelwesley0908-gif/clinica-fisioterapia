@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import date, datetime, time, timedelta
 from html import escape
 from urllib.parse import urlencode
@@ -165,7 +164,7 @@ def layout(title: str, subtitle: str, path: str, content: str, params: dict[str,
 <div class="sidebar-bottom"><form method="post" action="/actions/auth/sair"><button class="logout-button" type="submit">Sair da conta</button></form></div></aside>
 <main class="main"><header class="mobile-head"><a href="/" class="mobile-brand"><span class="mobile-brand-mark" aria-hidden="true">C</span><span>Clínica<small>Fisioterapia</small></span></a><details class="mobile-menu"><summary><span>Menu</span><span class="menu-glyph" aria-hidden="true">☰</span></summary><nav aria-label="Navegação móvel">{''.join(links)}</nav></details></header>
 <div class="page-wrap"><div class="page-head"><div><p class="breadcrumb">Clínica <span>/</span> {esc(title)}</p><h1>{esc(title)}</h1><p class="subtitle">{esc(subtitle)}</p></div></div>{notice(params)}{content}
-<footer class="footer-note">{'Registros armazenados no banco da clínica.' if os.environ.get('CLINICA_DATABASE_URL') else 'Seus registros ficam em um arquivo SQLite neste computador.'}</footer></div></main></div></body></html>'''
+<footer class="footer-note">{'Registros armazenados no banco da clínica.' if db.POSTGRES_ENABLED else 'Seus registros ficam em um arquivo SQLite neste computador.'}</footer></div></main></div></body></html>'''
 
 
 def appointments_for(start: date, end: date, service: str = "", professional: str = "", status: str = ""):

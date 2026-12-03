@@ -4,11 +4,11 @@ O GitHub contém o código Python, arquivos estáticos, configuração de rotas 
 
 | GitHub público | Vercel e Supabase |
 | --- | --- |
-| `app.py`, `api/`, `clinica/`, `static/`, `vercel.json`, `requirements.txt` | `CLINICA_DATABASE_URL`, `CLINICA_PUBLIC_URL`, `CLINICA_ALLOWED_EMAILS` |
+| `app.py`, `api/`, `clinica/`, `static/`, `vercel.json`, `requirements.txt` | `CLINICA_DB_PASSWORD`, `CLINICA_PUBLIC_URL`, `CLINICA_ALLOWED_EMAILS` |
 | `supabase/migrations/` e exemplos sem credenciais | URL e chave publicável do Supabase em variáveis da Vercel; senha SMTP apenas no Supabase |
 | Instruções de implantação | Pacientes, agenda, sessões, backups e logs operacionais |
 
-`data/`, `.vercel/` e arquivos `.env` são ignorados pelo Git. O SQLite serve somente ao desenvolvimento local. Na Vercel, a aplicação recusa a inicialização do armazenamento quando `CLINICA_DATABASE_URL` está ausente.
+`data/`, `.vercel/` e arquivos `.env` são ignorados pelo Git. O SQLite serve somente ao desenvolvimento local. Na Vercel, a aplicação recusa a inicialização do armazenamento quando não há configuração de Postgres.
 
 ## Configuração da Vercel
 
@@ -20,13 +20,15 @@ Importe o repositório GitHub existente e defina as variáveis abaixo nos ambien
 | `CLINICA_SUPABASE_URL` | URL HTTPS do projeto Supabase novo |
 | `CLINICA_SUPABASE_PUBLISHABLE_KEY` | Chave publicável do mesmo projeto |
 | `CLINICA_ALLOWED_EMAILS` | E-mails da equipe autorizada, separados por vírgula; obrigatório na Vercel |
-| `CLINICA_DATABASE_URL` | URI do Transaction pooler Supabase usando o papel `clinic_app`; armazenar como segredo |
+| `CLINICA_DB_HOST` | Host exato do Transaction pooler do projeto novo |
+| `CLINICA_DB_USER` | Usuário `clinic_app.<project-ref>` |
+| `CLINICA_DB_PASSWORD` | Senha do papel `clinic_app`; armazenar como segredo |
 
-O usuário do pooler para o papel dedicado tem o formato `clinic_app.<project-ref>`. Copie o host exato da janela **Connect → Direct → Transaction pooler** do projeto novo. Use TLS (`sslmode=require`) e codifique caracteres especiais da senha na URI. Não use a senha administrativa `postgres` para a aplicação.
+Copie o host exato da janela **Connect → Direct → Transaction pooler** do projeto novo. O aplicativo usa a porta 6543 e TLS. A senha fica em variável separada, sem necessidade de codificação para URI. Como alternativa, `CLINICA_DATABASE_URL` aceita uma URI completa. Não use a senha administrativa `postgres` para a aplicação.
 
 ## Banco e acesso
 
-A migração `supabase/migrations/20261203_clinic_private_schema.sql` cria o esquema privado `clinic`, suas nove tabelas, índices, RLS e o papel `clinic_app` sem login. Depois da migração, configure uma senha forte para esse papel no painel do Supabase e permita login. Conceda à Vercel somente a URI desse papel. O esquema `clinic` não deve ser adicionado aos esquemas expostos pela Data API.
+A migração `supabase/migrations/20261203_clinic_private_schema.sql` cria o esquema privado `clinic`, suas nove tabelas, índices, RLS e o papel `clinic_app` sem login. Depois da migração, configure uma senha forte para esse papel no painel do Supabase e permita login. Conceda à Vercel somente a conexão desse papel. O esquema `clinic` não deve ser adicionado aos esquemas expostos pela Data API.
 
 Na Vercel, o cadastro e o login só dão acesso aos e-mails listados em `CLINICA_ALLOWED_EMAILS`. Um cadastro público de outro e-mail não é encaminhado ao Supabase pela aplicação. Para cada novo membro da equipe, atualize conscientemente essa lista e as permissões da clínica.
 
