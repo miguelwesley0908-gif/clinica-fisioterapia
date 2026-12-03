@@ -1,0 +1,51 @@
+# Clínica Fisioterapia — MVP em Python
+
+Aplicação local para agenda, pacientes, atendimentos e equipe. Os registros ficam em SQLite; o login, a confirmação de e-mail e a recuperação de senha usam Supabase Auth. O código é público, mas os dados e as credenciais de cada ambiente ficam fora do repositório.
+
+## Iniciar no Windows
+
+1. Crie um projeto Supabase e configure a autenticação conforme a seção abaixo.
+2. Abra esta pasta no PowerShell e execute `.\run.ps1` (ou `python app.py`).
+3. Abra [http://127.0.0.1:8010](http://127.0.0.1:8010).
+4. Para encerrar uma instância iniciada pelo terminal, pressione `Ctrl+C`. Se o MVP estiver em segundo plano, execute `.\stop.ps1`.
+
+A versão Python usa somente a biblioteca padrão do Python 3.10 ou mais recente. Não é preciso instalar pacotes. O arquivo `data/clinica.sqlite3` é criado na primeira execução.
+
+## O que pode ser testado
+
+- Painel com agenda diária e semanal, navegação por data e filtros por serviço, profissional e status.
+- Criação, edição, cancelamento e validação de disponibilidade/conflitos de agendamentos.
+- Cadastro, busca, edição e exclusão de pacientes, com ficha consolidada.
+- Anamnese única por paciente; plano terapêutico único por paciente com anamnese; evoluções ligadas ao plano.
+- Cadastro de serviços e profissionais, ativação/desativação e disponibilidade semanal da equipe.
+- Indicadores calculados a partir dos registros e persistência após reiniciar o servidor.
+
+## Configurar autenticação
+
+Copie `auth-config.example.json` para `data/auth-config.json` e substitua os dois valores ilustrativos pelos dados do **seu** projeto. `data/` é ignorado pelo Git. Também é possível usar variáveis de ambiente no PowerShell:
+
+```powershell
+$env:CLINICA_SUPABASE_URL = 'https://SEU-PROJETO.supabase.co'
+$env:CLINICA_SUPABASE_PUBLISHABLE_KEY = 'SUA-CHAVE-PUBLICAVEL'
+```
+
+As variáveis substituem o arquivo local quando definidas. No Supabase, ative **Confirm email**, configure o Site URL como `http://127.0.0.1:8010` e permita os Redirect URLs `http://127.0.0.1:8010/confirmar-email` e `http://127.0.0.1:8010/nova-senha`. Para outra origem ou porta, defina `CLINICA_PUBLIC_URL` e atualize essas URLs no Supabase.
+
+O fluxo de cadastro envia um e-mail de confirmação. Ao abrir o link, a conta entra automaticamente. A recuperação envia um link para a tela de nova senha; depois de salvá-la, o app volta ao login. A chave publicável é a única chave do projeto usada pelo aplicativo. Não configure uma chave secreta ou `service_role` aqui.
+
+O banco começa vazio e não insere registros fictícios automaticamente. Cadastre serviços, profissionais e pacientes antes de criar agendamentos.
+
+## Arquitetura e limites
+
+- `app.py`: ponto de entrada.
+- `clinica/server.py`: rotas, validação e regras dos formulários.
+- `clinica/views.py`: telas HTML responsivas.
+- `clinica/db.py`: esquema SQLite.
+- `clinica/auth.py`: comunicação com Supabase Auth e sessões locais.
+- `static/app.css`: interface e comportamento responsivo.
+- `auth-config.example.json`: formato da configuração local, sem valores reais.
+- `docs/PRODUCAO.md`: separação entre código, dados e requisitos de implantação.
+
+O servidor escuta somente em `127.0.0.1`. Este MVP ainda não está pronto para armazenar dados reais de pacientes nem para exposição pública: o cadastro é aberto e todos os usuários autenticados compartilham a mesma base local. Consulte [docs/PRODUCAO.md](docs/PRODUCAO.md) antes de planejar a implantação.
+
+
