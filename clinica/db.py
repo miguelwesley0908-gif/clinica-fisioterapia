@@ -6,8 +6,11 @@ import os
 import re
 import sqlite3
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+from threading import Lock
+from time import perf_counter
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.environ.get("CLINICA_DB", ROOT / "data" / "clinica.sqlite3"))
@@ -15,31 +18,74 @@ DATABASE_URL = os.environ.get("CLINICA_DATABASE_URL", "")
 DATABASE_PASSWORD = os.environ.get("CLINICA_DB_PASSWORD", "")
 POSTGRES_ENABLED = bool(DATABASE_URL or DATABASE_PASSWORD)
 
+_PG_TABLES = "app_meta|patients|services|professionals|anamneses|treatment_plans|evolutions|appointments|auth_sessions"
+_POOL = None
+_POOL_LOCK = Lock()
+_REQUEST_STATE: ContextVar[dict | None] = ContextVar("clinic_db_request_state", default=None)
+
 
 def _pg_sql(sql: str) -> str:
     sql = re.sub(r"\b([a-z_][\w.]*)\s*=\s*\?\s+COLLATE NOCASE", r"lower(\1)=lower(?)", sql, flags=re.I)
     sql = re.sub(r"\b([a-z_][\w.]*)\s+COLLATE NOCASE", r"lower(\1)", sql, flags=re.I)
     sql = re.sub(r"\bdate\(([a-z_][\w.]*)\)", r"left(\1, 10)", sql, flags=re.I)
     sql = re.sub(r"\bLIKE\b", "ILIKE", sql, flags=re.I)
+    sql = re.sub(rf"\b(FROM|JOIN|UPDATE|INTO|REFERENCES)\s+({_PG_TABLES})\b", r"\1 clinic.\2", sql, flags=re.I)
     return sql.replace("?", "%s")
+
+
+def _postgres_config():
+    return DATABASE_URL or {
+        "host": os.environ["CLINICA_DB_HOST"],
+        "port": 6543,
+        "dbname": "postgres",
+        "user": os.environ["CLINICA_DB_USER"],
+        "password": DATABASE_PASSWORD,
+        "sslmode": "require",
+    }
+
+
+def _postgres_pool():
+    global _POOL
+    if _POOL is None:
+        with _POOL_LOCK:
+            if _POOL is None:
+                from psycopg.rows import dict_row
+                from psycopg_pool import ConnectionPool
+
+                config = _postgres_config()
+                kwargs = {
+                    "row_factory": dict_row,
+                    "connect_timeout": 8,
+                    "prepare_threshold": None,
+                }
+                conninfo = config if isinstance(config, str) else ""
+                if not isinstance(config, str):
+                    kwargs.update(config)
+                pool = ConnectionPool(
+                    conninfo=conninfo,
+                    kwargs=kwargs,
+                    min_size=1,
+                    max_size=1,
+                    timeout=8,
+                    open=False,
+                    name="clinic-postgres",
+                )
+                pool.open(wait=False)
+                _POOL = pool
+    return _POOL
 
 
 def connect():
     if POSTGRES_ENABLED:
         from psycopg import connect as pg_connect
         from psycopg.rows import dict_row
-        config = DATABASE_URL or {
-            "host": os.environ["CLINICA_DB_HOST"],
-            "port": 6543,
-            "dbname": "postgres",
-            "user": os.environ["CLINICA_DB_USER"],
-            "password": DATABASE_PASSWORD,
-            "sslmode": "require",
-        }
+
+        config = _postgres_config()
+        kwargs = {"row_factory": dict_row, "connect_timeout": 8, "prepare_threshold": None}
         if isinstance(config, str):
-            conn = pg_connect(config, row_factory=dict_row, connect_timeout=8, prepare_threshold=None)
+            conn = pg_connect(config, **kwargs)
         else:
-            conn = pg_connect(**config, row_factory=dict_row, connect_timeout=8, prepare_threshold=None)
+            conn = pg_connect(**config, **kwargs)
         conn.execute("SET LOCAL search_path TO clinic")
         return conn
     if os.environ.get("VERCEL"):
@@ -51,22 +97,75 @@ def connect():
     return conn
 
 
+@contextmanager
+def request_scope():
+    metrics = {"queries": 0, "pool_wait_ms": 0.0, "query_ms": 0.0}
+    state = {"stack": ExitStack(), "connection": None, "metrics": metrics}
+    token = _REQUEST_STATE.set(state)
+    try:
+        with state["stack"]:
+            yield metrics
+    finally:
+        _REQUEST_STATE.reset(token)
+
+
+@contextmanager
+def _connection():
+    if not POSTGRES_ENABLED:
+        with closing(connect()) as conn:
+            yield conn
+        return
+
+    state = _REQUEST_STATE.get()
+    if state is not None:
+        if state["connection"] is None:
+            started = perf_counter()
+            state["connection"] = state["stack"].enter_context(_postgres_pool().connection())
+            state["metrics"]["pool_wait_ms"] += (perf_counter() - started) * 1000
+        yield state["connection"]
+        return
+
+    with _postgres_pool().connection() as conn:
+        yield conn
+
+
+def _query(sql: str, args: tuple, fetch, *, commit: bool = False):
+    state = _REQUEST_STATE.get()
+    if state is not None:
+        state["metrics"]["queries"] += 1
+    query_started = None
+    conn = None
+    try:
+        with _connection() as conn:
+            query_started = perf_counter()
+            statement = _pg_sql(sql) if POSTGRES_ENABLED else sql
+            cursor = conn.execute(statement, args)
+            result = fetch(cursor)
+            if commit:
+                conn.commit()
+            return result
+    except Exception:
+        if POSTGRES_ENABLED and conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        raise
+    finally:
+        if state is not None and query_started is not None:
+            state["metrics"]["query_ms"] += (perf_counter() - query_started) * 1000
+
+
 def one(sql: str, args: tuple = ()) -> sqlite3.Row | None:
-    with closing(connect()) as conn:
-        return conn.execute(_pg_sql(sql) if POSTGRES_ENABLED else sql, args).fetchone()
+    return _query(sql, args, lambda cursor: cursor.fetchone())
 
 
 def many(sql: str, args: tuple = ()) -> list[sqlite3.Row]:
-    with closing(connect()) as conn:
-        return list(conn.execute(_pg_sql(sql) if POSTGRES_ENABLED else sql, args).fetchall())
+    return _query(sql, args, lambda cursor: list(cursor.fetchall()))
 
 
 def execute(sql: str, args: tuple = ()) -> int:
-    with closing(connect()) as conn:
-        cur = conn.execute(_pg_sql(sql) if POSTGRES_ENABLED else sql, args)
-        conn.commit()
-        return cur.rowcount
-
+    return _query(sql, args, lambda cursor: cursor.rowcount, commit=True)
 
 def new_id() -> str:
     return str(uuid.uuid4())
