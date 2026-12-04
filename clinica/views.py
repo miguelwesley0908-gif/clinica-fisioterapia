@@ -158,9 +158,13 @@ def invitation_accept_page(token: str, signed_in: bool) -> str:
 
 
 def layout(title: str, subtitle: str, path: str, content: str, params: dict[str, list[str]] | None = None, *, today_count: int | None = None) -> str:
-    today = date.today().isoformat()
+    today = date.today()
     if today_count is None:
-        today_count = db.one("SELECT COUNT(*) AS n FROM appointments WHERE date(starts_at)=? AND status!='cancelled'", (today,))["n"]
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        today_count = db.one(
+            "SELECT COUNT(*) AS n FROM appointments WHERE starts_at>=? AND starts_at<? AND status!='cancelled'",
+            (today.isoformat(), tomorrow),
+        )["n"]
     clinic = db.one("SELECT name FROM clinics WHERE id=?", (db.current_clinic_id(),)) if db.current_clinic_id() else None
     nav = [
         ("/", "▦", "Visão geral"), ("/pacientes", "♡", "Pacientes"),
@@ -189,7 +193,7 @@ def appointments_for(start: date, end: date, service: str = "", professional: st
     sql = """SELECT a.*,p.name AS patient_name,pr.name AS professional_name,s.name AS service_name
              FROM appointments a JOIN patients p ON p.id=a.patient_id
              JOIN professionals pr ON pr.id=a.professional_id JOIN services s ON s.id=a.service_id
-             WHERE date(a.starts_at)>=? AND date(a.starts_at)<?"""
+             WHERE a.starts_at>=? AND a.starts_at<?"""
     args: list[object] = [start.isoformat(), end.isoformat()]
     if service:
         sql += " AND a.service_id=?"; args.append(service)
@@ -262,9 +266,23 @@ def render_dashboard(params: dict[str, list[str]]) -> str:
     today = date.today()
     month_start = today.replace(day=1)
     next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
-    patients_count = db.one("SELECT COUNT(*) n FROM patients")["n"]
-    today_count = db.one("SELECT COUNT(*) n FROM appointments WHERE date(starts_at)=? AND status!='cancelled'", (today.isoformat(),))["n"]
-    month_data = db.one("SELECT COUNT(*) n,COALESCE(SUM(price_cents_snapshot),0) revenue FROM appointments WHERE status='completed' AND date(starts_at)>=? AND date(starts_at)<?", (month_start.isoformat(), next_month.isoformat()))
+    tomorrow = today + timedelta(days=1)
+    stats = db.one("""SELECT
+      (SELECT COUNT(*) FROM patients) patients_count,
+      (SELECT COUNT(*) FROM appointments WHERE starts_at>=? AND starts_at<? AND status!='cancelled') today_count,
+      month_stats.month_count,
+      month_stats.month_revenue
+      FROM (
+        SELECT COUNT(*) month_count,COALESCE(SUM(price_cents_snapshot),0) month_revenue
+        FROM appointments
+        WHERE status='completed' AND starts_at>=? AND starts_at<?
+      ) month_stats""", (
+        today.isoformat(), tomorrow.isoformat(),
+        month_start.isoformat(), next_month.isoformat(),
+    ))
+    patients_count = stats["patients_count"]
+    today_count = stats["today_count"]
+    month_data = {"n": stats["month_count"], "revenue": stats["month_revenue"]}
     next_one = db.one("""SELECT a.*,p.name patient_name,pr.name professional_name,s.name service_name
       FROM appointments a JOIN patients p ON p.id=a.patient_id JOIN professionals pr ON pr.id=a.professional_id JOIN services s ON s.id=a.service_id
       WHERE a.status IN ('scheduled','confirmed') AND a.starts_at>=? ORDER BY a.starts_at LIMIT 1""", (datetime.now().isoformat(timespec="minutes"),))
@@ -308,7 +326,7 @@ def render_dashboard(params: dict[str, list[str]]) -> str:
     {agenda_body}</section>'''
     recent = db.many("SELECT * FROM patients ORDER BY registered_at DESC LIMIT 5")
     recent_rows = ''.join(f'<a class="recent-row" href="/pacientes/{esc(p["id"])}"><span class="avatar">{initials(p["name"])}</span><span><strong>{esc(p["name"])}</strong><small>{esc(p["phone"] or "Contato não informado")}</small></span><i>›</i></a>' for p in recent)
-    proc = db.many("SELECT procedure_snapshot,COUNT(*) n FROM appointments WHERE status='completed' AND date(starts_at)>=? AND date(starts_at)<? GROUP BY procedure_snapshot ORDER BY n DESC LIMIT 5", (month_start.isoformat(), next_month.isoformat()))
+    proc = db.many("SELECT procedure_snapshot,COUNT(*) n FROM appointments WHERE status='completed' AND starts_at>=? AND starts_at<? GROUP BY procedure_snapshot ORDER BY n DESC LIMIT 5", (month_start.isoformat(), next_month.isoformat()))
     max_proc = max([p["n"] for p in proc] or [1])
     bars = ''.join(f'<div class="service-bar"><span>{esc(p["procedure_snapshot"])}</span><div><i style="width:{int(100*p["n"]/max_proc)}%"></i></div><strong>{p["n"]}</strong></div>' for p in proc) or '<p class="quiet-empty">As sessões concluídas aparecerão aqui.</p>'
     side = f'''<aside class="panel side-panel"><div class="section-head"><div><span class="section-kicker">NOVOS VÍNCULOS</span><h2>Pacientes recentes</h2><p>Cadastros adicionados por último</p></div>{button('Ver lista','/pacientes')}</div><div class="recent-list">{recent_rows or '<p class="quiet-empty">Cadastre o primeiro paciente para começar.</p>'}</div>

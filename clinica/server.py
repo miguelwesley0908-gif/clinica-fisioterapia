@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date, datetime, time, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import perf_counter
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import auth, db, views
@@ -111,6 +112,26 @@ class ClinicHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         print(f"[{self.log_date_time_string()}] {fmt % args}")
 
+    def _measured_request(self, method: str, handler) -> None:
+        started = perf_counter()
+        route = urlsplit(self.path).path.rstrip("/") or "/"
+        if route.startswith("/pacientes/"):
+            route = "/pacientes/:id"
+        metrics = {"queries": 0, "pool_wait_ms": 0.0, "query_ms": 0.0}
+        try:
+            with db.request_scope() as metrics:
+                handler()
+        finally:
+            total_ms = (perf_counter() - started) * 1000
+            pool_wait_ms = metrics["pool_wait_ms"]
+            query_ms = metrics["query_ms"]
+            other_ms = max(0.0, total_ms - pool_wait_ms - query_ms)
+            print(
+                f"[performance] method={method} route={route} total_ms={total_ms:.1f} "
+                f"db_queries={metrics['queries']} pool_wait_ms={pool_wait_ms:.1f} "
+                f"db_query_ms={query_ms:.1f} other_ms={other_ms:.1f}"
+            )
+
     def _html(self, body: str, code: int = 200) -> None:
         encoded = body.encode("utf-8")
         self.send_response(code)
@@ -152,6 +173,9 @@ class ClinicHandler(BaseHTTPRequestHandler):
         return f"clinica_session={value}; Path=/; HttpOnly; SameSite=Lax; {age}{secure}"
 
     def do_GET(self) -> None:
+        self._measured_request("GET", self._handle_get)
+
+    def _handle_get(self) -> None:
         parsed = urlsplit(self.path)
         path, params = parsed.path.rstrip("/") or "/", parse_qs(parsed.query)
         try:
@@ -225,6 +249,9 @@ class ClinicHandler(BaseHTTPRequestHandler):
             self._html(self._error_page("Não foi possível abrir esta tela", "Ocorreu um erro inesperado. Tente novamente."), 500)
 
     def do_POST(self) -> None:
+        self._measured_request("POST", self._handle_post)
+
+    def _handle_post(self) -> None:
         try:
             origin = self.headers.get("Origin", "")
             if origin and origin != self._origin():
