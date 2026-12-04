@@ -4,7 +4,7 @@ O GitHub contém o código Python, arquivos estáticos, configuração de rotas 
 
 | GitHub público | Vercel e Supabase |
 | --- | --- |
-| `app.py`, `api/`, `clinica/`, `static/`, `vercel.json`, `requirements.txt` | `CLINICA_DB_PASSWORD`, `CLINICA_PUBLIC_URL`, `CLINICA_ALLOWED_EMAILS` |
+| `app.py`, `api/`, `clinica/`, `static/`, `vercel.json`, `requirements.txt` | `CLINICA_DB_PASSWORD`, `CLINICA_PUBLIC_URL` |
 | `supabase/migrations/` e exemplos sem credenciais | URL e chave publicável do Supabase em variáveis da Vercel; senha SMTP apenas no Supabase |
 | Instruções de implantação | Pacientes, agenda, sessões, backups e logs operacionais |
 
@@ -19,7 +19,6 @@ Importe o repositório GitHub existente e defina as variáveis abaixo nos ambien
 | `CLINICA_PUBLIC_URL` | Origem HTTPS definitiva, sem barra final |
 | `CLINICA_SUPABASE_URL` | URL HTTPS do projeto Supabase novo |
 | `CLINICA_SUPABASE_PUBLISHABLE_KEY` | Chave publicável do mesmo projeto |
-| `CLINICA_ALLOWED_EMAILS` | E-mails da equipe autorizada, separados por vírgula; obrigatório na Vercel |
 | `CLINICA_DB_HOST` | Host exato do Transaction pooler do projeto novo |
 | `CLINICA_DB_USER` | Usuário `clinic_app.<project-ref>` |
 | `CLINICA_DB_PASSWORD` | Senha do papel `clinic_app`; armazenar como segredo |
@@ -30,7 +29,13 @@ Copie o host exato da janela **Connect → Direct → Transaction pooler** do pr
 
 A migração `supabase/migrations/20261203_clinic_private_schema.sql` cria o esquema privado `clinic`, suas nove tabelas, índices, RLS e o papel `clinic_app` sem login. Depois da migração, configure uma senha forte para esse papel no painel do Supabase e permita login. Conceda à Vercel somente a conexão desse papel. O esquema `clinic` não deve ser adicionado aos esquemas expostos pela Data API.
 
-Na Vercel, o cadastro e o login só dão acesso aos e-mails listados em `CLINICA_ALLOWED_EMAILS`. Um cadastro público de outro e-mail não é encaminhado ao Supabase pela aplicação. Para cada novo membro da equipe, atualize conscientemente essa lista e as permissões da clínica.
+No cadastro sem convite, o novo usuário cria uma clínica e recebe o papel de proprietário. Com um convite, a conta entra na clínica existente e recebe o papel escolhido. Proprietários e administradores geram convites individuais para a equipe. O convite fica vinculado ao e-mail informado, expira em sete dias e só pode ser aceito uma vez. A associação usuário-clínica define qual espaço fica ativo na sessão.
+
+A migração `supabase/migrations/20261204000100_multi_clinic_access.sql` cria as clínicas, membros, convites e estado inicial de assinatura; associa os registros antigos a uma clínica legada; adiciona `clinic_id` a todas as tabelas clínicas; e troca a política de acesso geral por RLS vinculada à clínica. Na primeira ativação, cada usuário que já tinha sessão registrada é associado à clínica legada; se não houver sessão antiga, a primeira conta que entrar assume essa clínica. Revise a migração antes de aplicá-la ao projeto Supabase. A implantação do código novo depende dessa migração.
+
+O papel do banco `clinic_app` continua reservado ao servidor. A aplicação configura `app.user_id` e `app.clinic_id` por conexão; o esquema `clinic` segue privado, fora da Data API. A equipe não recebe acesso direto ao banco. Em produção, a RLS também restringe prontuários, anamneses, planos e evoluções aos papéis Proprietário, Administrador e Profissional. Recepção pode trabalhar com pacientes e agenda, sem abrir as áreas clínicas. Proprietário e Administrador gerenciam convites, profissionais e serviços.
+
+A tabela `clinic_subscriptions` registra a situação da assinatura por clínica para futura integração de checkout. Nesta versão, novos cadastros recebem o estado `trial`, sem cobrança ou bloqueio automático por status.
 
 ## E-mails e validação
 

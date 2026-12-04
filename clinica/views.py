@@ -117,11 +117,17 @@ def auth_page(kind: str, params: dict[str, list[str]] | None = None) -> str:
     password = inp("Senha", "password", kind="password", required=True, attrs='autocomplete="current-password" minlength="8"')
     confirm = inp("Confirmar senha", "confirm_password", kind="password", required=True, attrs='autocomplete="new-password" minlength="8"')
     if kind == "login":
-        fields = email + password
-        links = '<a href="/recuperar-senha">Esqueceu a senha?</a><a href="/cadastro">Fazer cadastro</a>'
+        token = params.get("convite", [""])[0] if params else ""
+        hidden = f'<input type="hidden" name="invite_token" value="{esc(token)}">' if token else ""
+        fields = email + password + hidden
+        query = "?convite=" + esc(token) if token else ""
+        links = f'<a href="/recuperar-senha">Esqueceu a senha?</a><a href="/cadastro{query}">Fazer cadastro</a>'
     elif kind == "cadastro":
-        fields = email + password.replace('current-password', 'new-password') + confirm
-        links = '<a href="/login">Já tenho uma conta</a>'
+        token = params.get("convite", [""])[0] if params else ""
+        hidden = f'<input type="hidden" name="invite_token" value="{esc(token)}">' if token else ""
+        clinic = "" if token else inp("Nome da clínica", "clinic_name", required=True, attrs='minlength="2" maxlength="120" autocomplete="organization"')
+        fields = clinic + email + password.replace('current-password', 'new-password') + confirm + hidden
+        links = f'<a href="/login{"?convite=" + esc(token) if token else ""}">Já tenho uma conta</a>'
     elif kind == "recuperar":
         fields = email
         links = '<a href="/login">Voltar ao login</a>'
@@ -135,15 +141,27 @@ def auth_page(kind: str, params: dict[str, list[str]] | None = None) -> str:
         form = '<p id="recovery-message" class="notice error" hidden>Abra o link enviado por e-mail para criar uma nova senha.</p>' + form
     return f'''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#20343b"><link rel="icon" type="image/svg+xml" href="/static/favicon.svg"><title>{esc(title)} | Clínica</title>
-<link rel="stylesheet" href="/static/app.css?v=20261203-2"><script src="/static/app.js?v=20261203-2" defer></script></head>
+<link rel="stylesheet" href="/static/app.css?v=20261204-1"><script src="/static/app.js?v=20261204-1" defer></script></head>
 <body class="auth-body" data-auth-page="{kind}"><main class="auth-shell"><div class="auth-intro"><div class="auth-brand"><span class="auth-brand-mark">✳</span><span>Clínica<small>FISIOTERAPIA</small></span></div><p>Um espaço organizado para acompanhar cada atendimento com cuidado.</p></div>
 <section class="auth-card"><span class="auth-eyebrow">Acesso à clínica</span><h1>{esc(title)}</h1><p class="auth-subtitle">{esc(subtitle)}</p>{notice(params)}{form}<nav class="auth-links" aria-label="Acesso à conta">{links}</nav></section></main></body></html>'''
+
+
+def invitation_accept_page(token: str, signed_in: bool) -> str:
+    safe_token = esc(token)
+    if not token:
+        body = '<p class="notice error">O link do convite está incompleto.</p><nav class="auth-links"><a href="/login">Entrar</a></nav>'
+    elif signed_in:
+        body = f'''<p class="auth-subtitle">Ao aceitar, sua conta passará a acessar os dados da clínica que enviou este convite. Você poderá alternar entre as clínicas da sua conta.</p><form method="post" action="/actions/convite/aceitar" class="auth-form"><input type="hidden" name="token" value="{safe_token}"><button class="button primary" type="submit">Aceitar convite</button></form>'''
+    else:
+        body = f'''<p class="auth-subtitle">Você recebeu um convite para participar de uma clínica. Crie sua conta com o e-mail que recebeu o convite ou entre na conta existente.</p><nav class="auth-links"><a href="/cadastro?convite={safe_token}">Criar conta e aceitar</a><a href="/login?convite={safe_token}">Entrar e aceitar</a></nav>'''
+    return f'''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convite | Clínica</title><link rel="stylesheet" href="/static/app.css?v=20261204-1"></head><body class="auth-body"><main class="auth-shell"><div class="auth-intro"><div class="auth-brand"><span class="auth-brand-mark">✳</span><span>Clínica<small>FISIOTERAPIA</small></span></div><p>Um espaço organizado para acompanhar cada atendimento com cuidado.</p></div><section class="auth-card"><span class="auth-eyebrow">Acesso à clínica</span><h1>Convite para participar</h1>{body}</section></main></body></html>'''
 
 
 def layout(title: str, subtitle: str, path: str, content: str, params: dict[str, list[str]] | None = None, *, today_count: int | None = None) -> str:
     today = date.today().isoformat()
     if today_count is None:
         today_count = db.one("SELECT COUNT(*) AS n FROM appointments WHERE date(starts_at)=? AND status!='cancelled'", (today,))["n"]
+    clinic = db.one("SELECT name FROM clinics WHERE id=?", (db.current_clinic_id(),)) if db.current_clinic_id() else None
     nav = [
         ("/", "▦", "Visão geral"), ("/pacientes", "♡", "Pacientes"),
         ("/anamnese", "✳", "Anamnese"), ("/planos", "▤", "Planos de atendimento"),
@@ -158,12 +176,12 @@ def layout(title: str, subtitle: str, path: str, content: str, params: dict[str,
     return f'''<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#20343b"><link rel="icon" type="image/svg+xml" href="/static/favicon.svg"><title>{esc(title)} | Clínica</title>
-<link rel="stylesheet" href="/static/app.css?v=20261203-2"><script src="/static/app.js?v=20261203-2" defer></script></head><body>
+<link rel="stylesheet" href="/static/app.css?v=20261204-1"><script src="/static/app.js?v=20261204-1" defer></script></head><body>
 <div class="shell"><aside class="sidebar"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M20 33S7 25 7 16a7 7 0 0 1 13-3 7 7 0 0 1 13 3c0 9-13 17-13 17Z"/><path d="M12 20h5l2-4 3 9 2-5h5"/></svg></span><span class="brand-copy"><strong>Clínica</strong><small>FISIOTERAPIA</small></span></a>
 <div class="nav-caption">Espaço de trabalho</div><nav aria-label="Navegação principal">{''.join(links)}</nav>
 <div class="sidebar-bottom"><form method="post" action="/actions/auth/sair"><button class="logout-button" type="submit">Sair da conta</button></form></div></aside>
 <main class="main"><header class="mobile-head"><a href="/" class="mobile-brand"><span class="mobile-brand-mark" aria-hidden="true">C</span><span>Clínica<small>Fisioterapia</small></span></a><details class="mobile-menu"><summary><span>Menu</span><span class="menu-glyph" aria-hidden="true">☰</span></summary><nav aria-label="Navegação móvel">{''.join(links)}</nav></details></header>
-<div class="page-wrap"><div class="page-head"><div><p class="breadcrumb">Clínica <span>/</span> {esc(title)}</p><h1>{esc(title)}</h1><p class="subtitle">{esc(subtitle)}</p></div></div>{notice(params)}{content}
+<div class="page-wrap"><div class="page-head"><div><p class="breadcrumb"><a href="/clinicas">{esc(clinic['name'] if clinic else 'Clínica')}</a> <span>/</span> {esc(title)}</p><h1>{esc(title)}</h1><p class="subtitle">{esc(subtitle)}</p></div></div>{notice(params)}{content}
 <footer class="footer-note">{'Registros armazenados no banco da clínica.' if db.POSTGRES_ENABLED else 'Seus registros ficam em um arquivo SQLite neste computador.'}</footer></div></main></div></body></html>'''
 
 
@@ -419,26 +437,37 @@ def render_evolutions(params: dict[str, list[str]]) -> str:
 
 
 def render_services(params: dict[str, list[str]]) -> str:
+    admin = db.current_role() in ("owner", "admin")
     edit_id = params.get("editar", [""])[0]
-    record = db.one("SELECT * FROM services WHERE id=?", (edit_id,)) if edit_id else None
-    creating = bool(params.get("novo")) and not record
+    record = db.one("SELECT * FROM services WHERE id=?", (edit_id,)) if edit_id and admin else None
+    creating = bool(params.get("novo")) and not record and admin
     form = ""
     if creating or record:
         price = "" if record and record["price_cents"] is None else (f"{record['price_cents']/100:.2f}" if record else "")
         form = f'''<section class="form-card inline-form"><div class="section-head"><div><span class="section-kicker">CATÁLOGO DE ATENDIMENTOS</span><h2>{'Novo serviço' if creating else 'Editar serviço'}</h2></div></div>
         <form method="post" action="/actions/servico/salvar" class="form-grid"><input type="hidden" name="id" value="{esc(record['id'] if record else '')}">{inp('Nome do serviço','name',record['name'] if record else '',required=True,attrs='minlength="3" maxlength="120"')}{inp('Duração (minutos)','duration_minutes',record['duration_minutes'] if record else 50,kind='number',required=True,attrs='min="15" max="240"')}{inp('Valor (R$)','price',price,kind='number',required=True,attrs='min="0" max="1000000" step="0.01"')}{area('Descrição','description',record['description'] if record else '',rows=2,attrs='maxlength="1000"')}{form_actions('/servicos','Salvar serviço')}</form></section>'''
     services = db.many("SELECT * FROM services ORDER BY is_active DESC,name COLLATE NOCASE")
-    cards = ''.join(f'''<article class="service-card {'inactive' if not s['is_active'] else ''}"><div class="service-card-top"><span class="service-glyph">⌂</span>{'<span class="status active">Ativo</span>' if s['is_active'] else '<span class="status cancelled">Inativo</span>'}</div>
-      <h3>{esc(s['name'])}</h3><p>{esc(s['description'] or 'Sem descrição')}</p><div class="service-data"><span>{s['duration_minutes']} min</span><strong>{money(s['price_cents'])}</strong></div>
-      <div class="service-actions"><a href="?editar={esc(s['id'])}">Editar</a><form method="post" action="/actions/servico/alternar"><input type="hidden" name="id" value="{esc(s['id'])}"><button type="submit" class="{'link-danger' if s['is_active'] else 'text-link'}">{'Desativar' if s['is_active'] else 'Ativar'}</button></form></div></article>''' for s in services)
-    content = f'''<div class="page-actions">{button('＋ Novo serviço','/servicos?novo=1',kind='primary')}</div>{form}<section class="service-grid">{cards or '<div class="empty-state">Nenhum serviço cadastrado.</div>'}</section>'''
+    card_parts = []
+    for service in services:
+        active_class = "" if service["is_active"] else "inactive"
+        status = '<span class="status active">Ativo</span>' if service["is_active"] else '<span class="status cancelled">Inativo</span>'
+        action_class = "link-danger" if service["is_active"] else "text-link"
+        action_label = "Desativar" if service["is_active"] else "Ativar"
+        service_actions = f'''<div class="service-actions"><a href="?editar={esc(service['id'])}">Editar</a><form method="post" action="/actions/servico/alternar"><input type="hidden" name="id" value="{esc(service['id'])}"><button type="submit" class="{action_class}">{action_label}</button></form></div>''' if admin else ""
+        card_parts.append(f'''<article class="service-card {active_class}"><div class="service-card-top"><span class="service-glyph">⌂</span>{status}</div>
+      <h3>{esc(service['name'])}</h3><p>{esc(service['description'] or 'Sem descrição')}</p><div class="service-data"><span>{service['duration_minutes']} min</span><strong>{money(service['price_cents'])}</strong></div>
+      {service_actions}</article>''')
+    cards = ''.join(card_parts)
+    actions = f'<div class="page-actions">{button("＋ Novo serviço","/servicos?novo=1",kind="primary")}</div>' if admin else ""
+    content = f'''{actions}{form}<section class="service-grid">{cards or '<div class="empty-state">Nenhum serviço cadastrado.</div>'}</section>'''
     return layout("Serviços", "Configure os procedimentos, a duração e os valores cobrados.", "/servicos", content, params)
 
 
 def render_team(params: dict[str, list[str]]) -> str:
+    admin = db.current_role() in ("owner", "admin")
     edit_id = params.get("editar", [""])[0]
-    record = db.one("SELECT * FROM professionals WHERE id=?", (edit_id,)) if edit_id else None
-    creating = bool(params.get("novo")) and not record
+    record = db.one("SELECT * FROM professionals WHERE id=?", (edit_id,)) if edit_id and admin else None
+    creating = bool(params.get("novo")) and not record and admin
     availability = json.loads(record["availability_json"]) if record else {}
     form = ""
     if creating or record:
@@ -456,7 +485,33 @@ def render_team(params: dict[str, list[str]]) -> str:
     for person in people:
         slots = json.loads(person["availability_json"])
         days = ''.join(f'<span class="{"working" if slots[str(i)]["works"] else "off"}"><b>{DAY_SHORT[(i-1)%7]}</b> {esc(slots[str(i)]["start"])}–{esc(slots[str(i)]["end"]) if slots[str(i)]["works"] else "folga"}</span>' for i in [1,2,3,4,5,6,0])
-        cards.append(f'''<article class="service-card team-card {'inactive' if not person['is_active'] else ''}"><div class="service-card-top"><span class="avatar avatar-large">{initials(person['name'])}</span>{'<span class="status active">Ativo</span>' if person['is_active'] else '<span class="status cancelled">Inativo</span>'}</div><h3>{esc(person['name'])}</h3><p>{esc(person['phone'] or person['email'] or 'Contato não informado')}</p><div class="availability-chips">{days}</div><div class="service-actions"><a href="?editar={esc(person['id'])}">Editar horários</a><form method="post" action="/actions/profissional/alternar"><input type="hidden" name="id" value="{esc(person['id'])}"><button type="submit" class="{'link-danger' if person['is_active'] else 'text-link'}">{'Desativar' if person['is_active'] else 'Ativar'}</button></form></div></article>''')
-    content = f'''<div class="page-actions">{button('＋ Novo profissional','/equipe?novo=1',kind='primary')}</div>{form}<section class="service-grid">{''.join(cards) or '<div class="empty-state">Cadastre o primeiro profissional da clínica.</div>'}</section>'''
+        actions = f'''<div class="service-actions"><a href="?editar={esc(person['id'])}">Editar horários</a><form method="post" action="/actions/profissional/alternar"><input type="hidden" name="id" value="{esc(person['id'])}"><button type="submit" class="{'link-danger' if person['is_active'] else 'text-link'}">{'Desativar' if person['is_active'] else 'Ativar'}</button></form></div>''' if admin else ""
+        cards.append(f'''<article class="service-card team-card {'inactive' if not person['is_active'] else ''}"><div class="service-card-top"><span class="avatar avatar-large">{initials(person['name'])}</span>{'<span class="status active">Ativo</span>' if person['is_active'] else '<span class="status cancelled">Inativo</span>'}</div><h3>{esc(person['name'])}</h3><p>{esc(person['phone'] or person['email'] or 'Contato não informado')}</p><div class="availability-chips">{days}</div>{actions}</article>''')
+    clinic_id = db.current_clinic_id()
+    members = db.many("SELECT m.email,m.role,m.created_at,p.name AS professional_name FROM clinic_memberships m LEFT JOIN professionals p ON p.id=m.professional_id WHERE m.clinic_id=? ORDER BY m.created_at", (clinic_id,))
+    role_names = {"owner":"Proprietário", "admin":"Administrador", "professional":"Profissional", "reception":"Recepção"}
+    member_rows = ''.join(f'<tr><td><strong>{esc(m["email"])}</strong></td><td>{role_names.get(m["role"],esc(m["role"]))}</td><td>{esc(m["professional_name"] or "—")}</td></tr>' for m in members)
+    member_rows = member_rows or '<tr><td colspan="3" class="table-empty">Nenhuma conta vinculada.</td></tr>'
+    invite_link = params.get("invite_link", [""])[0]
+    invitation = f'''<section class="form-card inline-form"><div class="section-head"><div><span class="section-kicker">CONVITE PRONTO</span><h2>Copie e envie este link</h2></div></div><p class="helper">O convite vale por 7 dias e só pode ser usado pelo e-mail informado.</p>{inp('Link de acesso','invite_link',invite_link,kind='url',attrs='readonly aria-label="Link de convite"')}</section>''' if invite_link else ""
+    invite_form = ""
+    if admin:
+        professionals = [("", "Sem vínculo de agenda")]
+        professionals.extend((p["id"], p["name"]) for p in db.many("SELECT id,name FROM professionals ORDER BY name COLLATE NOCASE"))
+        invite_form = f'''<section class="form-card inline-form"><div class="section-head"><div><span class="section-kicker">ACESSO À CLÍNICA</span><h2>Convidar pessoa</h2></div></div><p class="helper">O profissional da agenda pode existir sem login. Use o convite quando a pessoa também precisar acessar o sistema.</p>
+        <form method="post" action="/actions/clinica/convidar" class="form-grid">{inp('E-mail da pessoa','email',kind='email',required=True,attrs='maxlength="160" autocomplete="email"')}{select_field('Papel na clínica','role',[("admin","Administrador"),("professional","Profissional"),("reception","Recepção")],"professional",required=True)}{select_field('Vincular ao profissional da agenda (opcional)','professional_id',professionals)}{form_actions('/equipe','Criar convite')}</form></section>'''
+    actions = f'<div class="page-actions">{button("＋ Novo profissional","/equipe?novo=1",kind="primary")}</div>' if admin else ""
+    content = f'''{actions}{form}{invitation}{invite_form}<section class="panel list-panel"><div class="section-head"><div><span class="section-kicker">CONTAS DA CLÍNICA</span><h2>{len(members)} pessoas com acesso</h2></div></div><div class="table-scroll"><table><thead><tr><th>E-mail</th><th>Papel</th><th>Profissional da agenda</th></tr></thead><tbody>{member_rows}</tbody></table></div></section><section class="service-grid">{''.join(cards) or '<div class="empty-state">Cadastre o primeiro profissional da clínica.</div>'}</section>'''
     return layout("Profissionais", "Mantenha os contatos e horários de atendimento da equipe.", "/equipe", content, params)
+
+
+def render_clinics(params: dict[str, list[str]], session: dict) -> str:
+    choices = db.many("SELECT m.clinic_id,m.role,c.name FROM clinic_memberships m JOIN clinics c ON c.id=m.clinic_id WHERE m.user_id=? ORDER BY c.name", (session["user_id"],))
+    cards = []
+    for item in choices:
+        active = item["clinic_id"] == session["clinic_id"]
+        action = '<span class="status active">Em uso</span>' if active else f'''<form method="post" action="/actions/clinica/selecionar"><input type="hidden" name="clinic_id" value="{esc(item['clinic_id'])}"><button class="button secondary" type="submit">Abrir clínica</button></form>'''
+        cards.append(f'''<article class="service-card"><div class="service-card-top"><span class="service-glyph">✳</span>{action}</div><h3>{esc(item['name'])}</h3><p>Papel: {esc({'owner':'Proprietário','admin':'Administrador','professional':'Profissional','reception':'Recepção'}.get(item['role'],item['role']))}</p></article>''')
+    content = f'''<section class="service-grid">{''.join(cards) or '<div class="empty-state">Esta conta ainda não participa de uma clínica.</div>'}</section>'''
+    return layout("Minhas clínicas", "Alterne entre as clínicas às quais sua conta tem acesso.", "/clinicas", content, params)
 

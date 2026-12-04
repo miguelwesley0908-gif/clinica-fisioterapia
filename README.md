@@ -33,7 +33,11 @@ As variáveis substituem o arquivo local quando definidas. No Supabase, ative **
 
 O fluxo de cadastro envia um e-mail de confirmação. Ao abrir o link, a conta entra automaticamente. A recuperação envia um link para a tela de nova senha; depois de salvá-la, o app volta ao login. A chave publicável é a única chave do projeto usada pelo aplicativo. Não configure uma chave secreta ou `service_role` aqui.
 
-O banco começa vazio e não insere registros fictícios automaticamente. Cadastre serviços, profissionais e pacientes antes de criar agendamentos.
+No cadastro inicial, informe o nome da sua clínica. O sistema cria uma clínica e torna a conta proprietária. O banco começa vazio e não insere registros fictícios automaticamente; cadastre serviços, profissionais e pacientes antes de criar agendamentos.
+
+Cada clínica mantém seus próprios pacientes, agenda, serviços e equipe. Proprietários e administradores podem convidar pessoas pela tela **Profissionais**. O convite é um link de uso único, válido por sete dias, que deve ser copiado e enviado à pessoa. O e-mail usado para criar/entrar na conta precisa ser igual ao e-mail convidado. Um profissional pode existir na agenda sem conta; vincule-o ao convite apenas se também precisar acessar o sistema. Uma conta pode participar de mais de uma clínica e alternar entre elas.
+
+Papéis disponíveis: **proprietário** e **administrador** gerenciam a equipe; **profissional** pode usar as áreas clínicas; **recepção** pode cuidar da agenda e de cadastros, sem abrir prontuários, anamneses, planos e evoluções.
 
 ## Arquitetura e limites
 
@@ -48,6 +52,6 @@ O banco começa vazio e não insere registros fictícios automaticamente. Cadast
 - `auth-config.example.json`: formato da configuração local, sem valores reais.
 - `docs/PRODUCAO.md`: separação entre código, dados e requisitos de implantação.
 
-O servidor local escuta somente em `127.0.0.1`. Na Vercel, `CLINICA_ALLOWED_EMAILS` limita quem pode acessar a clínica. Antes de incluir dados reais de pacientes, conclua as medidas de auditoria, backup e privacidade em [docs/PRODUCAO.md](docs/PRODUCAO.md).
+O servidor local escuta somente em `127.0.0.1`. Na Vercel, contas novas criam uma clínica própria; só membros cadastrados ou convidados entram em cada clínica. O banco Postgres aplica RLS usando o usuário e a clínica ativa definidos pelo servidor. Antes de incluir dados reais de pacientes, conclua as medidas de auditoria, backup e privacidade em [docs/PRODUCAO.md](docs/PRODUCAO.md).
 
 

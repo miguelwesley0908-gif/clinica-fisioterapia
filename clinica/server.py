@@ -157,7 +157,7 @@ class ClinicHandler(BaseHTTPRequestHandler):
         try:
             if path == "/health":
                 try:
-                    db.one("SELECT COUNT(*) AS n FROM patients")
+                    db.one("SELECT 1 AS n")
                 except Exception:
                     traceback.print_exc()
                     self.send_error(503, "Serviço indisponível")
@@ -184,29 +184,42 @@ class ClinicHandler(BaseHTTPRequestHandler):
                 kind = {"/login":"login", "/cadastro":"cadastro", "/recuperar-senha":"recuperar", "/nova-senha":"nova-senha", "/confirmar-email":"confirmar"}[path]
                 self._html(views.auth_page(kind, params))
                 return
-            if not auth.session(self.headers.get("Cookie", "")):
+            if path == "/convite":
+                session = auth.session(self.headers.get("Cookie", ""))
+                token = params.get("token", [""])[0]
+                self._html(views.invitation_accept_page(token, bool(session)))
+                return
+            session = auth.session(self.headers.get("Cookie", ""))
+            if not session:
                 self._redirect("/login")
                 return
-            if path == "/":
-                body = views.render_dashboard(params)
-            elif path == "/pacientes":
-                body = views.render_patients(params)
-            elif path.startswith("/pacientes/"):
-                body = views.render_patient_profile(path.split("/", 2)[2], params)
-            elif path == "/anamnese":
-                body = views.render_anamnesis(params)
-            elif path == "/planos":
-                body = views.render_plans(params)
-            elif path == "/evolucoes":
-                body = views.render_evolutions(params)
-            elif path == "/servicos":
-                body = views.render_services(params)
-            elif path == "/equipe":
-                body = views.render_team(params)
-            else:
-                self._html(views.layout("Página não encontrada", "Este caminho não pertence ao MVP da clínica.", "", f'<p>{views.button("Voltar ao painel","/")}</p>'), 404)
-                return
-            self._html(body)
+            self.current_session = session
+            with db.request_scope(session["user_id"], session["clinic_id"], session["role"], session["email"]):
+                if session["role"] == "reception" and (path in ("/anamnese", "/planos", "/evolucoes") or path.startswith("/pacientes/")):
+                    self._html(views.layout("Acesso restrito", "Seu papel na clínica não permite abrir essa área clínica.", "", f'<p>{views.button("Voltar ao painel","/",kind="primary")}</p>'), 403)
+                    return
+                if path == "/":
+                    body = views.render_dashboard(params)
+                elif path == "/clinicas":
+                    body = views.render_clinics(params, session)
+                elif path == "/pacientes":
+                    body = views.render_patients(params)
+                elif path.startswith("/pacientes/"):
+                    body = views.render_patient_profile(path.split("/", 2)[2], params)
+                elif path == "/anamnese":
+                    body = views.render_anamnesis(params)
+                elif path == "/planos":
+                    body = views.render_plans(params)
+                elif path == "/evolucoes":
+                    body = views.render_evolutions(params)
+                elif path == "/servicos":
+                    body = views.render_services(params)
+                elif path == "/equipe":
+                    body = views.render_team(params)
+                else:
+                    self._html(views.layout("Página não encontrada", "Este caminho não pertence ao MVP da clínica.", "", f'<p>{views.button("Voltar ao painel","/")}</p>'), 404)
+                    return
+                self._html(body)
         except Exception:
             traceback.print_exc()
             self._html(self._error_page("Não foi possível abrir esta tela", "Ocorreu um erro inesperado. Tente novamente."), 500)
@@ -222,10 +235,17 @@ class ClinicHandler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             form = parse_qs(raw, keep_blank_values=True)
             action = urlsplit(self.path).path
-            if action not in ("/actions/auth/entrar", "/actions/auth/cadastrar", "/actions/auth/recuperar", "/actions/auth/confirmar", "/actions/auth/redefinir") and not auth.session(self.headers.get("Cookie", "")):
+            public_actions = ("/actions/auth/entrar", "/actions/auth/cadastrar", "/actions/auth/recuperar", "/actions/auth/confirmar", "/actions/auth/redefinir")
+            session = None if action in public_actions else auth.session(self.headers.get("Cookie", ""))
+            if action not in public_actions and not session:
                 self._redirect("/login")
                 return
-            self._dispatch(action, form)
+            self.current_session = session
+            if session:
+                with db.request_scope(session["user_id"], session["clinic_id"], session["role"], session["email"]):
+                    self._dispatch(action, form)
+            else:
+                self._dispatch(action, form)
         except auth.AuthError as exc:
             self._redirect(self._back_path("/login"), error=str(exc))
         except ValidationError as exc:
@@ -249,13 +269,20 @@ class ClinicHandler(BaseHTTPRequestHandler):
         if action == "/actions/auth/cadastrar":
             email = parse_email(clean(f, "email")).lower()
             password = clean(f, "password")
-            if not email or len(password) < 8 or password != clean(f, "confirm_password"):
-                raise ValidationError("Informe um e-mail válido e duas senhas iguais com pelo menos 8 caracteres.")
-            if not auth.allowed(email):
-                raise auth.AuthError("Esta conta não tem acesso à clínica.")
-            response = auth.api("POST", "signup", {"email": email, "password": password}, redirect=self._origin() + "/confirmar-email")
+            clinic_name = clean(f, "clinic_name")
+            invite_token = clean(f, "invite_token")
+            if not email or len(password) < 8 or password != clean(f, "confirm_password") or (not invite_token and not 2 <= len(clinic_name) <= 120):
+                raise ValidationError("Informe os dados da clínica ou use um convite, um e-mail válido e duas senhas iguais com pelo menos 8 caracteres.")
+            metadata = {"clinic_name": clinic_name, "invite_token": invite_token}
+            response = auth.api("POST", "signup", {"email": email, "password": password, "data": metadata}, redirect=self._origin() + "/confirmar-email")
+            user = response.get("user")
+            if not user:
+                raise auth.AuthError("O Supabase não retornou a conta criada. Tente novamente.")
+            auth.provision_signup(user, clinic_name, invite_token)
             if response.get("access_token"):
-                raise auth.AuthError("Ative a confirmação de e-mail no novo projeto Supabase para concluir o cadastro.")
+                session_id = auth.save_session(response, invite_token)
+                self._redirect("/", cookie=self._session_cookie(session_id))
+                return
             self._redirect("/login", ok="Cadastro iniciado. Confirme o e-mail enviado para entrar automaticamente.")
             return
         if action == "/actions/auth/entrar":
@@ -264,7 +291,7 @@ class ClinicHandler(BaseHTTPRequestHandler):
             if not email or not password:
                 raise ValidationError("Informe e-mail e senha.")
             data = auth.api("POST", "token?grant_type=password", {"email": email, "password": password})
-            session_id = auth.save_session(data)
+            session_id = auth.save_session(data, clean(f, "invite_token"))
             self._redirect("/", cookie=self._session_cookie(session_id))
             return
         if action == "/actions/auth/confirmar":
@@ -279,9 +306,6 @@ class ClinicHandler(BaseHTTPRequestHandler):
             email = parse_email(clean(f, "email")).lower()
             if not email:
                 raise ValidationError("Informe seu e-mail.")
-            if not auth.allowed(email):
-                self._redirect("/login", ok="Se houver uma conta para este e-mail, você receberá um link para criar uma nova senha.")
-                return
             auth.api("POST", "recover", {"email": email}, redirect=self._origin() + "/nova-senha")
             self._redirect("/login", ok="Se houver uma conta para este e-mail, você receberá um link para criar uma nova senha.")
             return
@@ -300,6 +324,44 @@ class ClinicHandler(BaseHTTPRequestHandler):
             auth.clear_session(self.headers.get("Cookie", ""))
             self._redirect("/login", cookie=self._session_cookie("", clear=True))
             return
+        if action == "/actions/convite/aceitar":
+            session = self.current_session
+            token = clean(f, "token")
+            if not session or not token:
+                raise auth.AuthError("Entre na sua conta para aceitar este convite.")
+            clinic_id = auth.accept_invitation(session["user_id"], session["email"], token)
+            if not auth.set_active_clinic(session["id"], session["user_id"], clinic_id):
+                raise auth.AuthError("Não foi possível selecionar a clínica convidada.")
+            self._redirect("/", ok="Convite aceito. Você entrou na nova clínica.")
+            return
+        if action == "/actions/clinica/selecionar":
+            session = self.current_session
+            clinic_id = clean(f, "clinic_id")
+            if not auth.set_active_clinic(session["id"], session["user_id"], clinic_id):
+                raise auth.AuthError("Sua conta não participa dessa clínica.")
+            self._redirect("/", ok="Clínica ativa alterada.")
+            return
+        if action == "/actions/clinica/convidar":
+            session = self.current_session
+            if not session or session["role"] not in ("owner", "admin"):
+                raise auth.AuthError("Somente o proprietário ou administrador pode convidar pessoas.")
+            email = parse_email(clean(f, "email"), "E-mail do convite").lower()
+            role = clean(f, "role")
+            professional_id = clean(f, "professional_id")
+            if not email:
+                raise ValidationError("Informe o e-mail da pessoa convidada.")
+            if professional_id and not db.one("SELECT id FROM professionals WHERE id=?", (professional_id,)):
+                raise ValidationError("Selecione um profissional cadastrado nesta clínica.")
+            _, token = auth.create_invitation(session["user_id"], email, role, professional_id)
+            link = self._origin() + "/convite?token=" + token
+            body = views.render_team({"invite_link": [link], "ok": ["Convite criado."]})
+            self._html(body)
+            return
+        session = self.current_session
+        if session and session["role"] == "reception" and action.startswith(("/actions/anamnese/", "/actions/plano/", "/actions/evolucao/")):
+            raise auth.AuthError("Seu papel na clínica não permite alterar prontuários clínicos.")
+        if action.startswith(("/actions/profissional/", "/actions/servico/")) and session and session["role"] not in ("owner", "admin"):
+            raise auth.AuthError("Somente o proprietário ou administrador pode alterar equipe e serviços.")
         if action == "/actions/paciente/salvar":
             pid = clean(f, "id")
             name = require_text(f, "name", "Nome", 3, 120)
