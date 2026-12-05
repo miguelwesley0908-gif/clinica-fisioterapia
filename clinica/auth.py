@@ -141,7 +141,7 @@ def provision_signup(user: dict, clinic_name: str, invite_token: str = "") -> st
         existing = _conn_execute(conn, "SELECT clinic_id FROM clinic_memberships WHERE user_id=? ORDER BY created_at LIMIT 1", (user_id,)).fetchone()
         if existing:
             return existing["clinic_id"]
-        legacy = _conn_execute(conn, "SELECT id FROM clinics WHERE is_legacy=1 AND owner_user_id IS NULL ORDER BY created_at LIMIT 1").fetchone()
+        legacy = _conn_execute(conn, "SELECT id FROM clinics WHERE is_legacy=TRUE AND owner_user_id IS NULL ORDER BY created_at LIMIT 1").fetchone()
         if legacy:
             clinic_id = legacy["id"]
             _conn_execute(conn, "UPDATE clinics SET owner_user_id=? WHERE id=? AND owner_user_id IS NULL", (user_id, clinic_id))
@@ -150,7 +150,7 @@ def provision_signup(user: dict, clinic_name: str, invite_token: str = "") -> st
             return clinic_id
         clinic_id = db.new_id()
         name = clinic_name or (email.split("@", 1)[0].replace(".", " ").title() + " Fisioterapia")
-        _conn_execute(conn, "INSERT INTO clinics(id,name,owner_user_id,is_legacy,created_at) VALUES(?,?,?,0,?)",
+        _conn_execute(conn, "INSERT INTO clinics(id,name,owner_user_id,is_legacy,created_at) VALUES(?,?,?,FALSE,?)",
                       (clinic_id, name, user_id, datetime.now(timezone.utc).isoformat()))
         _conn_execute(conn, "INSERT INTO clinic_memberships(id,clinic_id,user_id,email,role,created_at) VALUES(?,?,?,?,?,?)",
                       (db.new_id(), clinic_id, user_id, email, "owner", datetime.now(timezone.utc).isoformat()))

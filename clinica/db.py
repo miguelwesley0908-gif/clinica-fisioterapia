@@ -290,7 +290,7 @@ def connect():
         else:
             conn = pg_connect(**config, **kwargs)
         conn.execute("SET LOCAL search_path TO clinic")
-        conn.execute("SELECT set_config('app.user_id', %s, true), set_config('app.clinic_id', %s, true), set_config('app.email', %s, true), set_config('app.invite_hash', %s, true)",
+        conn.execute("SELECT set_config('app.user_id', %s::text, true), set_config('app.clinic_id', %s::text, true), set_config('app.email', %s::text, true), set_config('app.invite_hash', %s::text, true)",
                      (_request_user.get(), _request_clinic.get(), _request_email.get(), _request_invite_hash.get()))
         return conn
     if os.environ.get("VERCEL"):
@@ -334,7 +334,7 @@ def _query(sql: str, args: tuple, fetch, *, commit: bool = False):
             query_started = perf_counter()
             if POSTGRES_ENABLED:
                 conn.execute("SET LOCAL search_path TO clinic")
-                conn.execute("SELECT set_config('app.user_id', %s, true), set_config('app.clinic_id', %s, true), set_config('app.email', %s, true), set_config('app.invite_hash', %s, true)",
+                conn.execute("SELECT set_config('app.user_id', %s::text, true), set_config('app.clinic_id', %s::text, true), set_config('app.email', %s::text, true), set_config('app.invite_hash', %s::text, true)",
                              (_request_user.get(), _request_clinic.get(), _request_email.get(), _request_invite_hash.get()))
             statement = _pg_sql(sql) if POSTGRES_ENABLED else sql
             cursor = conn.execute(statement, args)
